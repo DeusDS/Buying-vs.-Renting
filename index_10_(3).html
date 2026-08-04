@@ -1,0 +1,1512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Buy the Home, or Rent and Invest the Difference?</title>
+<meta name="description" content="Buy a $400,000 Atlanta house, or rent your housing and invest the down payment plus the annual difference into a rental property, the S&amp;P 500, or QQQ. Full ownership and landlord cost stacks." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,wght@0,400;0,600;0,700;1,500&amp;family=Inter:wght@400;500;600;700;800&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet" />
+<style>
+  html, body { margin: 0; padding: 0; background: #F6F5F1; }
+  #root { min-height: 100vh; }
+  #boot {
+    font-family: 'Inter', -apple-system, sans-serif;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 64px 28px;
+    color: #0B1F33;
+  }
+  #boot h2 { font-size: 16px; margin: 0 0 14px; font-weight: 700; }
+  #boot ul { list-style: none; padding: 0; margin: 0; font-size: 13px; line-height: 2; }
+  #boot code { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #616B76; word-break: break-all; }
+  .ok::before { content: "\2713\00a0\00a0"; color: #1B6E4A; }
+  .pending::before { content: "\00b7\00a0\00a0"; color: #616B76; }
+  .bad::before { content: "\2715\00a0\00a0"; color: #A63D2F; }
+  .bad { color: #A63D2F; }
+  #bootErr {
+    margin-top: 20px; padding: 14px 16px; background: #FBF0EE;
+    border-left: 3px solid #A63D2F; font-size: 12.5px; line-height: 1.6; display: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="root"><div id="boot">
+  <h2>Loading exhibits…</h2>
+  <ul id="bootList"></ul>
+  <div id="bootErr"></div>
+</div></div>
+
+<!-- The component source. Held as text/plain so nothing tries to run it until the
+     libraries below have actually loaded and been verified. -->
+<script type="text/plain" id="jsx-source">
+
+const { useState, useMemo } = React;
+const {
+  ComposedChart, LineChart, BarChart, Line, Bar, XAxis, YAxis,
+  CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell,
+} = Recharts;
+
+/* ============================================================
+   ONE decision, TWO options.
+
+   A · BUY a $400,000 Atlanta house and live in it.
+
+   B · RENT your housing instead — an apartment, a townhome, or
+       a comparable house — and put two pools of money to work:
+         (i)  the $90,000 that would have been the down payment
+              and closing costs, and
+         (ii) each year's difference between what owning would
+              have cost and what renting actually costs.
+       That pool goes into ONE of three vehicles:
+         B1 a $400,000 rental property
+         B2 the S&P 500
+         B3 QQQ
+
+   The two options do NOT deliver the same housing. Rent level is
+   an input, not a derived figure.
+   ============================================================ */
+const A = {
+  price: 400000,
+  downPct: 0.20,
+  closePct: 0.025,
+  rate: 0.068,
+  term: 30,
+  sellPct: 0.07,
+  taxRate: 0.0095,
+  cpi: 0.025,
+  maintPct: 0.015,
+  mktRent0: 28800,      // what the $400k RENTAL PROPERTY earns: $2,400/mo
+  rentG: 0.03,
+  insG: 0.03,
+  hoIns0: 1800,         // owner-occupied policy
+  hoa0: 600,
+  rIns0: 250,           // renter's contents policy
+  llIns0: 2100,         // landlord policy
+  vacancy: 0.05,
+  mgmt: 0.08,
+  lease0: 600,
+  ltcg: 0.20,
+  recapture: 0.25,
+  ordinary: 0.29,
+  sec121: 500000,
+  landPct: 0.20,
+  deprLife: 27.5,
+  reserveGross: 0.04,
+};
+const RESERVE_NET = A.reserveGross * (1 - A.ordinary);   // taxed annually
+
+const LOAN = A.price * (1 - A.downPct);
+const CAP0 = A.price * A.downPct + A.price * A.closePct;   // 90,000
+const BASIS = A.price + A.price * A.closePct;              // 410,000
+const IM = A.rate / 12;
+const PMT_M = (LOAN * IM) / (1 - Math.pow(1 + IM, -A.term * 12));
+const PI_ANNUAL = PMT_M * 12;
+const DEP_ANNUAL = (BASIS * (1 - A.landPct)) / A.deprLife;
+
+const RATES = { spTrailing: 0.142, spLongrun: 0.103, qqqTrailing: 0.210, qqqConservative: 0.120 };
+
+const RENT_OPTIONS = [
+  { k: 19200, mo: 1600, label: "$1,600", desc: "1-bed apartment" },
+  { k: 21600, mo: 1800, label: "$1,800", desc: "2-bed apartment · metro average" },
+  { k: 26400, mo: 2200, label: "$2,200", desc: "3-bed apartment or townhome" },
+  { k: 28800, mo: 2400, label: "$2,400", desc: "comparable house · like-for-like" },
+];
+
+/* ---------------- amortization ---------------- */
+function balanceAt(n) {
+  if (n >= A.term) return 0;
+  const T = Math.pow(1 + IM, A.term * 12);
+  return (LOAN * (T - Math.pow(1 + IM, n * 12))) / (T - 1);
+}
+function interestInYear(n) {
+  if (n > A.term) return 0;
+  let tot = 0, b = balanceAt(n - 1);
+  for (let k = 0; k < 12; k++) { const it = b * IM; tot += it; b -= PMT_M - it; }
+  return tot;
+}
+
+/* ---------------- OPTION A: cost of owning ---------------- */
+function ownHome(n, g, capped) {
+  const mv = A.price * Math.pow(1 + g, n);
+  const taxBase = capped ? A.price * Math.pow(1 + A.cpi, n - 1) : mv;
+  return {
+    mv,
+    pi: n <= A.term ? PI_ANNUAL : 0,
+    tax: A.taxRate * taxBase,
+    ins: A.hoIns0 * Math.pow(1 + A.insG, n - 1),
+    maint: A.maintPct * mv,
+    hoa: A.hoa0 * Math.pow(1 + A.insG, n - 1),
+  };
+}
+function ownCost(n, g, capped) {
+  const c = ownHome(n, g, capped);
+  return c.pi + c.tax + c.ins + c.maint + c.hoa;
+}
+
+/* ---------------- OPTION B: cost of the housing you rent ---------------- */
+function rentCost(n, rent0) {
+  return rent0 * Math.pow(1 + A.rentG, n - 1) + A.rIns0 * Math.pow(1 + A.rentG, n - 1);
+}
+function difference(n, g, capped, rent0) {
+  return ownCost(n, g, capped) - rentCost(n, rent0);
+}
+
+/* ---------------- B1: the rental property ----------------
+   It earns MARKET rent for a $400k house, independent of what the
+   household pays for its own housing. Property tax is never capped. */
+function rentalProp(n, g) {
+  const mv = A.price * Math.pow(1 + g, n);
+  const gross = A.mktRent0 * Math.pow(1 + A.rentG, n - 1);
+  const vac = gross * A.vacancy;
+  const collected = gross - vac;
+  const mgmt = collected * A.mgmt;
+  const tax = A.taxRate * mv;
+  const ins = A.llIns0 * Math.pow(1 + A.insG, n - 1);
+  const maint = A.maintPct * mv;
+  const hoa = A.hoa0 * Math.pow(1 + A.insG, n - 1);
+  const lease = A.lease0 * Math.pow(1 + A.rentG, n - 1);
+  const pi = n <= A.term ? PI_ANNUAL : 0;
+  const opex = mgmt + tax + ins + maint + hoa + lease;
+  return { mv, gross, vac, collected, mgmt, tax, ins, maint, hoa, lease, pi, opex, cash: collected - opex - pi };
+}
+
+/* ---------------- outcomes ---------------- */
+function buyOutcome(N, g, capped, rent0) {
+  const mv = A.price * Math.pow(1 + g, N);
+  const netSale = mv * (1 - A.sellPct);
+  const tax = A.ltcg * Math.max(0, netSale - BASIS - A.sec121);
+  let cap = CAP0;
+  for (let n = 1; n <= N; n++) cap += difference(n, g, capped, rent0);
+  return { wealth: netSale - balanceAt(N) - tax, cap, mv, netSale, bal: balanceAt(N), tax };
+}
+
+function rentIndex(N, g, capped, rent0, r) {
+  let gross = CAP0 * Math.pow(1 + r, N), basis = CAP0;
+  for (let n = 1; n <= N; n++) {
+    const c = difference(n, g, capped, rent0);
+    gross += c * Math.pow(1 + r, N - n);
+    basis += c;
+  }
+  return { wealth: gross > basis ? basis + (gross - basis) * (1 - A.ltcg) : gross, cap: basis };
+}
+
+function rentRental(N, g, capped, rent0) {
+  let dep = 0, susp = 0, taxPaid = 0, reserve = 0, extra = 0, contrib = 0;
+  for (let n = 1; n <= N; n++) {
+    const p = rentalProp(n, g);
+    const d = n <= A.deprLife ? DEP_ANNUAL : 0;
+    dep += d;
+    const ti = p.collected - p.opex - interestInYear(n) - d;
+    if (ti < 0) susp += -ti;
+    else { const use = Math.min(susp, ti); susp -= use; taxPaid += A.ordinary * (ti - use); }
+    const av = difference(n, g, capped, rent0);
+    contrib += av;
+    reserve = reserve * (1 + RESERVE_NET) + (av + p.cash);
+    if (reserve < 0) { extra += -reserve; reserve = 0; }
+  }
+  const mv = A.price * Math.pow(1 + g, N);
+  const netSale = mv * (1 - A.sellPct);
+  const gain = netSale - (BASIS - dep);
+  const rec = Math.min(dep, Math.max(0, gain));
+  const rest = Math.max(0, gain - rec);
+  const taxSale = A.recapture * rec + A.ltcg * rest - A.ordinary * susp;
+  return {
+    wealth: netSale - balanceAt(N) - taxSale - taxPaid + reserve,
+    cap: CAP0 + contrib + extra,
+    reserve, extra, dep, susp, taxSale, taxPaid, netSale, bal: balanceAt(N), mv,
+  };
+}
+
+function irr(N, contrib, terminal) {
+  const f = new Array(N + 1).fill(0);
+  f[0] = -CAP0;
+  for (let n = 1; n <= N; n++) f[n] -= contrib(n);
+  f[N] += terminal;
+  let lo = -0.95, hi = 3.0;
+  for (let k = 0; k < 200; k++) {
+    const m = (lo + hi) / 2;
+    let v = 0;
+    for (let t = 0; t <= N; t++) v += f[t] / Math.pow(1 + m, t);
+    if (v > 0) lo = m; else hi = m;
+  }
+  return (lo + hi) / 2;
+}
+
+function breakEven(N, r, capped, rent0) {
+  const gapAt = (g) => buyOutcome(N, g, capped, rent0).wealth - rentIndex(N, g, capped, rent0, r).wealth;
+  let lo = 0.0, hi = 0.40;
+  if (gapAt(hi) < 0) return null;
+  for (let k = 0; k < 130; k++) { const m = (lo + hi) / 2; if (gapAt(m) < 0) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+
+/* ---------------- QUALITATIVE ---------------- */
+const QUALITATIVE = [
+  {
+    dim: "Where you actually live",
+    buy: "The $400,000 house you own.",
+    rp: "Whatever you rent — often smaller than the house you chose not to buy — while owning a different house you never occupy.",
+    idx: "Whatever you rent. Cheaper rent means more invested and less space.",
+  },
+  {
+    dim: "Is it like-for-like?",
+    buy: "This is the benchmark.",
+    rp: "Only at the $2,400 rent setting. Below that you are comparing different standards of living.",
+    idx: "Only at the $2,400 setting. The lower tiers trade housing quality for investable cash.",
+  },
+  {
+    dim: "Housing cost certainty",
+    buy: "P&I fixed for 30 years. The strongest structural argument for buying.",
+    rp: "Exposed to rent increases as a tenant and to vacancy as a landlord — the same risk twice.",
+    idx: "Fully exposed to market rent for life.",
+  },
+  {
+    dim: "Property tax growth",
+    buy: "Capped at CPI for homesteads; mandatory statewide from 2027.",
+    rp: "Uncapped — investment property is explicitly excluded from the cap.",
+    idx: "Reaches you indirectly through rent.",
+  },
+  {
+    dim: "Tax on the gain",
+    buy: "§121 excludes $500k (MFJ). This model owes nothing at 10 years.",
+    rp: "25% depreciation recapture + 20% LTCG, offset by released passive losses. 1031 can defer.",
+    idx: "20% LTCG on gains, deferred until sale. Step-up at death.",
+  },
+  {
+    dim: "Extra cash required",
+    buy: "None — the difference is defined by this option.",
+    rp: "Depends on rent. At apartment-level rent the difference covers the rental; at house-level rent it does not.",
+    idx: "None. The difference is exactly what gets invested.",
+  },
+  {
+    dim: "Forced savings",
+    buy: "Principal paydown is automatic and hard to raid.",
+    rp: "Also automatic, and harder still to raid.",
+    idx: "Requires investing the difference every year, in every market.",
+  },
+  {
+    dim: "Diversification",
+    buy: "One asset, one street.",
+    rp: "One asset, one street, one tenant.",
+    idx: "500 or 100 companies.",
+  },
+  {
+    dim: "Time & management",
+    buy: "Your own repairs and upkeep.",
+    rp: "Screening, turnover, disputes, repairs. The 8% fee reduces the work; it does not remove it.",
+    idx: "Minutes per year.",
+  },
+  {
+    dim: "Liquidity",
+    buy: "Weeks to months; 7% to exit.",
+    rp: "Same, and you cannot sell a slice.",
+    idx: "Same-day; partial sales possible.",
+  },
+  {
+    dim: "Control over outcome",
+    buy: "Renovate, improve, choose the submarket.",
+    rp: "Highest of the three — buy below market, self-manage, force appreciation.",
+    idx: "None. You take the market's return.",
+  },
+  {
+    dim: "Worst realistic case",
+    buy: "A ~27% price fall plus selling costs erases the equity; you still owe the note.",
+    rp: "The same, plus a non-paying tenant while the mortgage comes due.",
+    idx: "−37% (S&P, 2008) or −53% (QQQ, 2008) on paper. No margin call.",
+  },
+];
+
+/* ============================================================
+   PALETTE
+   ============================================================ */
+const C = {
+  ink: "#0B1F33", navy: "#12395B", paper: "#F6F5F1", card: "#FFFFFF", line: "#DAD8D0",
+  positive: "#1B6E4A", negative: "#A63D2F", gold: "#A8823C", muted: "#616B76",
+  buy: "#12395B", rp: "#8C5A3C", sp: "#1B6E4A", qqq: "#A8823C", capital: "#C3C8CD",
+};
+
+const fmt$ = (n) => {
+  const s = Math.abs(Math.round(n)).toLocaleString("en-US");
+  return (n < 0 ? "−$" : "$") + s;
+};
+const fmtK = (n) => (n < 0 ? "−" : "") + "$" + Math.round(Math.abs(n) / 1000) + "k";
+const fmtPct = (n) => (n >= 0 ? "+" : "−") + Math.abs(n * 100).toFixed(1) + "%";
+const fmtX = (n) => (n > 0 && isFinite(n) ? n.toFixed(2) + "×" : "n/a");
+
+function CustomTooltip({ active, payload, label, money }) {
+  if (!active || !payload || !payload.length) return null;
+  return (
+    <div style={{
+      background: C.ink, color: "#F6F5F1", padding: "10px 14px",
+      fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, borderRadius: 2,
+      boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+    }}>
+      <div style={{ marginBottom: 6, opacity: 0.7, fontFamily: "'Inter', sans-serif", letterSpacing: 0.4 }}>{label}</div>
+      {payload.map((p, i) => (
+        <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 16 }}>
+          <span style={{ color: p.color }}>{p.name}</span>
+          <span>{money ? fmt$(p.value) : p.value}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Toggle({ label, options, value, onChange, accent }) {
+  return (
+    <div>
+      <div className="mono" style={{ fontSize: 10.5, color: accent || C.muted, letterSpacing: 1, marginBottom: 8, textTransform: "uppercase" }}>
+        {label}
+      </div>
+      <div style={{ display: "flex", gap: 2, background: "#EAE8E1", padding: 3, borderRadius: 3, width: "fit-content" }}>
+        {options.map((o) => (
+          <button key={String(o.k)} className="tab-btn" onClick={() => onChange(o.k)}
+            style={{
+              border: "none", padding: "7px 12px", borderRadius: 2, fontSize: 13, fontWeight: 600,
+              background: value === o.k ? (accent || C.ink) : "transparent",
+              color: value === o.k ? "#fff" : C.ink,
+            }}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   MAIN
+   ============================================================ */
+function Dashboard() {
+  const [year, setYear] = useState(10);
+  const [stockMode, setStockMode] = useState("conservative");
+  const [appn, setAppn] = useState(0.04);
+  const [capped, setCapped] = useState(true);
+  const [rent0, setRent0] = useState(21600);
+
+  const trailing = stockMode === "trailing";
+  const spRate = trailing ? RATES.spTrailing : RATES.spLongrun;
+  const qqqRate = trailing ? RATES.qqqTrailing : RATES.qqqConservative;
+  const rentOpt = RENT_OPTIONS.find((o) => o.k === rent0) || RENT_OPTIONS[1];
+  const likeForLike = rent0 === 28800;
+
+  const M = useMemo(() => {
+    const rows = [];
+    for (let n = 1; n <= A.term; n++) {
+      const h = ownHome(n, appn, capped);
+      const oc = ownCost(n, appn, capped);
+      const rc = rentCost(n, rent0);
+      const p = rentalProp(n, appn);
+      rows.push({
+        year: n, ...h, ownCost: oc,
+        rentBase: rent0 * Math.pow(1 + A.rentG, n - 1),
+        rentIns: A.rIns0 * Math.pow(1 + A.rentG, n - 1),
+        rentCost: rc, diff: oc - rc,
+        rGross: p.gross, rVac: -p.vac, rMgmt: -p.mgmt, rTax: -p.tax, rIns: -p.ins,
+        rMaint: -p.maint, rHoa: -p.hoa, rLease: -p.lease, rPI: -p.pi,
+        rDeficit: -p.cash, netToReserve: (oc - rc) + p.cash,
+      });
+    }
+
+    const b = buyOutcome(year, appn, capped, rent0);
+    const sp = rentIndex(year, appn, capped, rent0, spRate);
+    const qq = rentIndex(year, appn, capped, rent0, qqqRate);
+    const rp = rentRental(year, appn, capped, rent0);
+    const dCon = (n) => difference(n, appn, capped, rent0);
+
+    const scenarios = [
+      { key: "buy", name: "A · Buy the Home", short: "Buy", group: "OWN",
+        note: "$400k house · 20% down · you live in it",
+        cap: b.cap, wealth: b.wealth, irr: irr(year, dCon, b.wealth), fill: C.buy },
+      { key: "rp", name: "B1 · Rent + Rental Property", short: "Rental Prop.", group: "RENT",
+        note: "Pool buys a $400k rental",
+        cap: rp.cap, wealth: rp.wealth, irr: irr(year, dCon, rp.wealth), fill: C.rp },
+      { key: "sp", name: "B2 · Rent + S&P 500", short: "S&P 500", group: "RENT",
+        note: `Pool into the index · ${(spRate * 100).toFixed(1)}%`,
+        cap: sp.cap, wealth: sp.wealth, irr: irr(year, dCon, sp.wealth), fill: C.sp },
+      { key: "qqq", name: "B3 · Rent + QQQ", short: "QQQ", group: "RENT",
+        note: `Pool into the index · ${(qqqRate * 100).toFixed(1)}%`,
+        cap: qq.cap, wealth: qq.wealth, irr: irr(year, dCon, qq.wealth), fill: C.qqq },
+    ].map((s) => ({ ...s, ret: s.wealth - s.cap }));
+
+    const traj = [{ year: 0, buy: CAP0, rp: CAP0, sp: CAP0, qqq: CAP0, cap: CAP0 }];
+    for (let n = 1; n <= year; n++) {
+      traj.push({
+        year: n,
+        buy: buyOutcome(n, appn, capped, rent0).wealth,
+        rp: rentRental(n, appn, capped, rent0).wealth,
+        sp: rentIndex(n, appn, capped, rent0, spRate).wealth,
+        qqq: rentIndex(n, appn, capped, rent0, qqqRate).wealth,
+        cap: buyOutcome(n, appn, capped, rent0).cap,
+      });
+    }
+
+    /* how the answer moves with rent — the dominant input */
+    const byRent = RENT_OPTIONS.map((o) => ({
+      label: o.label,
+      buy: buyOutcome(year, appn, capped, o.k).wealth,
+      rp: rentRental(year, appn, capped, o.k).wealth,
+      sp: rentIndex(year, appn, capped, o.k, spRate).wealth,
+      qqq: rentIndex(year, appn, capped, o.k, qqqRate).wealth,
+      cap: buyOutcome(year, appn, capped, o.k).cap,
+      extra: rentRental(year, appn, capped, o.k).extra,
+    }));
+
+    const sens = [];
+    for (let g = 0.01; g <= 0.0801; g += 0.005) {
+      sens.push({
+        g: +(g * 100).toFixed(1),
+        buy: buyOutcome(year, g, capped, rent0).wealth,
+        rp: rentRental(year, g, capped, rent0).wealth,
+        sp: rentIndex(year, g, capped, rent0, spRate).wealth,
+      });
+    }
+
+    /* cumulative cost totals over the holding period */
+    const held = rows.slice(0, year);
+    const sum = (f) => held.reduce((t, r) => t + f(r), 0);
+    const closing = A.price * A.closePct;
+    const selling = b.mv * A.sellPct;
+    const principal = LOAN - balanceAt(year);
+    const totals = {
+      own: {
+        pi: sum((r) => r.pi), tax: sum((r) => r.tax), ins: sum((r) => r.ins),
+        maint: sum((r) => r.maint), hoa: sum((r) => r.hoa),
+        carry: sum((r) => r.ownCost), closing, selling, principal,
+      },
+      rent: { base: sum((r) => r.rentBase), ins: sum((r) => r.rentIns), total: sum((r) => r.rentCost) },
+      rp: {
+        gross: sum((r) => r.rGross), vac: sum((r) => -r.rVac), mgmt: sum((r) => -r.rMgmt),
+        lease: sum((r) => -r.rLease), maint: sum((r) => -r.rMaint), hoa: sum((r) => -r.rHoa),
+        ins: sum((r) => -r.rIns), tax: sum((r) => -r.rTax), pi: sum((r) => -r.rPI),
+        deficit: sum((r) => r.rDeficit),
+      },
+    };
+    const f0 = rows[0];
+    const principalY1 = LOAN - balanceAt(1);
+    totals.y1 = {
+      pi: f0.pi, tax: f0.tax, ins: f0.ins, maint: f0.maint, hoa: f0.hoa, carry: f0.ownCost,
+      principal: principalY1, netCarry: f0.ownCost - principalY1,
+      rentBase: f0.rentBase, rentIns: f0.rentIns, rentTotal: f0.rentCost,
+      rpGross: -f0.rGross, rpVac: -f0.rVac, rpMgmt: -f0.rMgmt, rpLease: -f0.rLease,
+      rpMaint: -f0.rMaint, rpHoa: -f0.rHoa, rpIns: -f0.rIns, rpTax: -f0.rTax, rpPI: -f0.rPI,
+      rpCosts: -(f0.rVac + f0.rMgmt + f0.rLease + f0.rMaint + f0.rHoa + f0.rIns + f0.rTax + f0.rPI),
+      rpDeficit: f0.rDeficit,
+    };
+    totals.own.netCarry = totals.own.carry - principal;
+    totals.own.grand = totals.own.carry + closing + selling;
+    totals.own.grandNet = totals.own.netCarry + closing + selling;
+    totals.rp.costs = totals.rp.vac + totals.rp.mgmt + totals.rp.lease + totals.rp.maint
+      + totals.rp.hoa + totals.rp.ins + totals.rp.tax + totals.rp.pi;
+
+    const crossover = (rows.find((r) => r.diff < 0) || {}).year || null;
+    return { rows, b, sp, qq, rp, scenarios, traj, byRent, sens, crossover, totals,
+             beSp: breakEven(year, spRate, capped, rent0), beQqq: breakEven(year, qqqRate, capped, rent0) };
+  }, [year, stockMode, appn, capped, rent0, spRate, qqqRate]);
+
+  const { rows, b, rp, scenarios, traj, byRent, sens, crossover, totals, beSp, beQqq } = M;
+  const buyS = scenarios[0];
+  const ranked = [...scenarios].sort((x, y) => y.wealth - x.wealth);
+  const rankOf = (k) => ranked.findIndex((r) => r.key === k) + 1;
+  const best = ranked[0];
+  const fundable = rp.extra <= 0.5;
+
+  return (
+    <div style={{ background: C.paper, minHeight: "100vh", fontFamily: "'Inter', -apple-system, sans-serif", color: C.ink }}>
+      <style>{`
+        * { box-sizing: border-box; }
+        .mono { font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; }
+        .serif { font-family: 'Source Serif 4', Georgia, serif; }
+        .tab-btn { font-family: 'Inter', sans-serif; cursor: pointer; transition: all 0.15s ease; }
+        .tab-btn:hover { opacity: 0.85; }
+        .card { background: ${C.card}; border: 1px solid ${C.line}; }
+        table.rt { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+        table.rt th { font-family: 'Inter', sans-serif; font-weight: 600; text-align: right; padding: 8px 10px;
+          border-bottom: 2px solid ${C.ink}; color: ${C.muted}; font-size: 11px;
+          text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; }
+        table.rt th:first-child, table.rt td:first-child { text-align: left; }
+        table.rt td { padding: 7px 10px; text-align: right; border-bottom: 1px solid ${C.line}; white-space: nowrap; }
+        table.rt tr:hover td { background: #FAFAF7; }
+        table.qt { width: 100%; border-collapse: collapse; font-size: 12px; }
+        table.qt th { font-family: 'Inter', sans-serif; font-weight: 700; text-align: left; padding: 9px 12px;
+          border-bottom: 2px solid ${C.ink}; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+        table.qt td { padding: 9px 12px; text-align: left; border-bottom: 1px solid ${C.line}; vertical-align: top; line-height: 1.5; }
+        table.qt td:first-child { font-weight: 600; color: ${C.ink}; background: #FAFAF7; min-width: 120px; }
+        table.qt td:not(:first-child) { min-width: 210px; color: ${C.muted}; }
+        table.qt tr:hover td { background: #FBFBF8; }
+        /* grid children must be allowed to shrink below their content width,
+           otherwise wide tables and Recharts containers overflow the card */
+        .grid-2 > *, .grid-3 > *, .grid-4 > *, .cost-2 > * { min-width: 0; }
+        /* cost tables: fixed layout so columns can never exceed the container */
+        table.ct { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+        table.ct th {
+          font-family: 'Inter', sans-serif; font-weight: 600; text-align: right; padding: 7px 6px;
+          border-bottom: 2px solid ${C.ink}; color: ${C.muted}; font-size: 10px;
+          text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap;
+        }
+        table.ct th:first-child { text-align: left; }
+        table.ct td {
+          padding: 6px 6px; text-align: right; border-bottom: 1px solid ${C.line};
+          white-space: nowrap; font-variant-numeric: tabular-nums;
+        }
+        table.ct td:first-child { text-align: left; white-space: normal; line-height: 1.35; }
+        table.ct tr:hover td { background: #FAFAF7; }
+        @media (max-width: 1120px) {
+          .cost-2 { grid-template-columns: 1fr !important; }
+        }
+        @media (max-width: 900px) {
+          .grid-3 { grid-template-columns: 1fr !important; }
+          .grid-4 { grid-template-columns: 1fr 1fr !important; }
+          .grid-2 { grid-template-columns: 1fr !important; }
+          .strip-4 { grid-template-columns: 1fr 1fr !important; }
+          .opt-2 { grid-template-columns: 1fr !important; }
+        }
+      `}</style>
+
+      {/* ===================== HEADER ===================== */}
+      <div style={{ background: C.ink, color: "#fff", padding: "36px 28px 28px" }}>
+        <div style={{ maxWidth: 1180, margin: "0 auto" }}>
+          <div className="mono" style={{ fontSize: 11, letterSpacing: 2, color: "#9FB4C8", marginBottom: 14, textTransform: "uppercase" }}>
+            Housing Decision Analysis · Atlanta Metro · Prepared August 2026
+          </div>
+          <h1 className="serif" style={{ fontSize: "clamp(26px,4vw,38px)", fontWeight: 600, margin: 0, lineHeight: 1.15 }}>
+            Buy the Home, or Rent
+            <br />and Invest the Difference?
+          </h1>
+          <p style={{ maxWidth: 720, color: "#C7D2DC", fontSize: 14.5, marginTop: 14, lineHeight: 1.6 }}>
+            <b style={{ color: "#fff" }}>Option A</b> buys a $400,000 Atlanta house and lives in it.
+            {" "}<b style={{ color: "#fff" }}>Option B</b> rents housing instead — an apartment, a townhome, or a
+            comparable house — and puts two pools of money to work: the $90,000 that would have gone to the
+            down payment and closing costs, plus each year's difference between what owning would have cost
+            and what renting actually costs. That combined pool goes into <i>one</i> of three vehicles: a
+            rental property, the S&amp;P 500, or QQQ.
+          </p>
+          <div style={{
+            marginTop: 20, padding: "13px 16px", background: "rgba(212,150,110,0.12)",
+            borderLeft: "3px solid #D8A98C", maxWidth: 720, fontSize: 13, color: "#DCE6EE", lineHeight: 1.6,
+          }}>
+            <b style={{ color: "#fff" }}>These two options do not deliver the same housing.</b> Renting a
+            $1,800 two-bedroom rather than owning a $400,000 house frees far more cash to invest than renting
+            a comparable house at $2,400 does — but it also means living somewhere smaller. Rent level is the
+            most powerful input in this model, which is why it is a control rather than a fixed assumption.
+            Set it to <b style={{ color: "#fff" }}>$2,400</b> for the strict like-for-like read; the lower
+            tiers trade housing quality for investable cash, and that trade is real even though it never
+            shows up in the dollars.
+          </div>
+
+          <div className="opt-2" style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 14, marginTop: 20 }}>
+            <div style={{ padding: "14px 16px", background: "rgba(255,255,255,0.06)", borderLeft: `3px solid ${C.buy}` }}>
+              <div className="mono" style={{ fontSize: 10.5, letterSpacing: 1.4, color: "#9FB4C8", textTransform: "uppercase" }}>Option A · Buy</div>
+              <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>Own the $400,000 house</div>
+              <div style={{ fontSize: 12.5, color: "#B9C7D4", marginTop: 5, lineHeight: 1.55 }}>
+                $90,000 down and closing, then P&amp;I, property tax, insurance, maintenance, and HOA.
+              </div>
+            </div>
+            <div style={{ padding: "14px 16px", background: "rgba(255,255,255,0.06)", borderLeft: `3px solid ${C.sp}` }}>
+              <div className="mono" style={{ fontSize: 10.5, letterSpacing: 1.4, color: "#9FB4C8", textTransform: "uppercase" }}>Option B · Rent &amp; invest</div>
+              <div style={{ fontSize: 15, fontWeight: 700, marginTop: 4 }}>
+                Rent at {rentOpt.label}/mo, invest the pool
+              </div>
+              <div style={{ fontSize: 12.5, color: "#B9C7D4", marginTop: 5, lineHeight: 1.55 }}>
+                $90,000 plus the annual difference, into
+                <span style={{ color: "#D8A98C", fontWeight: 600 }}> a $400k rental property</span>,
+                <span style={{ color: "#7FBC9B", fontWeight: 600 }}> the S&amp;P 500</span>, or
+                <span style={{ color: "#D6B871", fontWeight: 600 }}> QQQ</span>.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ===================== HEADLINE STRIP ===================== */}
+      <div style={{ background: C.navy, borderBottom: `1px solid ${C.line}` }}>
+        <div className="strip-4" style={{ maxWidth: 1180, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(4, 1fr)" }}>
+          {scenarios.map((row) => (
+            <div key={row.key} style={{ padding: "16px 20px", borderRight: "1px solid rgba(255,255,255,0.12)", borderTop: `3px solid ${row.fill}` }}>
+              <div className="mono" style={{ fontSize: 10, letterSpacing: 1, color: "#9FB4C8", textTransform: "uppercase" }}>
+                {row.short} · {year}-YR
+              </div>
+              <div className="mono" style={{ fontSize: 24, fontWeight: 600, color: rankOf(row.key) === 1 ? "#7FD1A8" : "#E8EDF2", marginTop: 2 }}>
+                {fmt$(row.wealth)}
+              </div>
+              <div className="mono" style={{ fontSize: 10.5, color: "#9FB4C8", marginTop: 2 }}>
+                on {fmt$(row.cap)} · IRR {fmtPct(row.irr)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ===================== CONTROLS ===================== */}
+      <div style={{ maxWidth: 1180, margin: "0 auto", padding: "24px 28px 0" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 20, alignItems: "flex-start" }}>
+          <Toggle label="Rent You Would Pay" value={rent0} onChange={setRent0} accent={C.sp}
+            options={RENT_OPTIONS.map((o) => ({ k: o.k, label: o.label }))} />
+          <Toggle label="Holding Period" value={year} onChange={setYear}
+            options={[1, 5, 10, 20, 30].map((y) => ({ k: y, label: y + "y" }))} />
+          <Toggle label="Property Appreciation" value={appn} onChange={setAppn}
+            options={[0.02, 0.03, 0.04, 0.05, 0.06].map((g) => ({ k: g, label: (g * 100).toFixed(0) + "%" }))} />
+          <Toggle label="Equity Returns" value={stockMode} onChange={setStockMode}
+            options={[{ k: "conservative", label: "Conservative" }, { k: "trailing", label: "Trailing 10-Yr" }]} />
+          <Toggle label="Home Property Tax" value={capped} onChange={setCapped}
+            options={[{ k: true, label: "Homestead Cap" }, { k: false, label: "Uncapped" }]} />
+        </div>
+        <div style={{ marginTop: 10, fontSize: 12, color: C.muted }}>
+          Renting a <b>{rentOpt.desc}</b> at {rentOpt.label}/mo.
+          {likeForLike
+            ? " This is the like-for-like setting — the same house you would otherwise buy."
+            : " Note this is not the same house as Option A, so the comparison trades housing quality for investable cash."}
+        </div>
+      </div>
+
+      {/* ===================== KPI CARDS ===================== */}
+      <div style={{ maxWidth: 1180, margin: "0 auto", padding: "22px 28px 0" }}>
+        <div className="grid-4" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 14 }}>
+          {scenarios.map((row) => (
+            <div key={row.key} className="card" style={{ padding: "18px 20px", borderTop: `3px solid ${row.fill}` }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <div className="mono" style={{ fontSize: 9.5, color: row.fill, letterSpacing: 1, fontWeight: 700 }}>{row.group}</div>
+                <div className="mono" style={{ fontSize: 9.5, color: rankOf(row.key) === 1 ? C.positive : C.muted, letterSpacing: 1, fontWeight: 700 }}>
+                  RANK {rankOf(row.key)}
+                </div>
+              </div>
+              <div style={{ fontSize: 13.5, fontWeight: 700, margin: "6px 0 2px", lineHeight: 1.3, minHeight: 36 }}>{row.name}</div>
+              <div className="mono" style={{ fontSize: 10, color: C.muted, marginBottom: 12, textTransform: "uppercase", letterSpacing: 0.4 }}>
+                {row.note}
+              </div>
+              <Row label="Total capital committed" value={fmt$(row.cap)} />
+              <Row label="Net worth at exit" value={fmt$(row.wealth)} />
+              <Row label="Multiple on capital" value={fmtX(row.wealth / row.cap)} />
+              <div style={{ height: 1, background: C.line, margin: "10px 0" }} />
+              <Row label="Net gain" value={fmt$(row.ret)} valueColor={row.ret >= 0 ? C.positive : C.negative} bold />
+              <Row label="Annualized (IRR)" value={fmtPct(row.irr)} valueColor={row.irr >= 0 ? C.positive : C.negative} bold />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ===================== EXHIBIT 1 ===================== */}
+      <Exhibit number="1" title="Net worth against capital committed"
+        subtitle={`${year}-year hold · rent ${rentOpt.label}/mo · ${(appn * 100).toFixed(0)}% appreciation · ${trailing ? "trailing 10-yr" : "conservative"} equity returns`}>
+        <div className="grid-2" style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 26, alignItems: "start" }}>
+          <ResponsiveContainer width="100%" height={310}>
+            <BarChart data={scenarios} margin={{ top: 8, right: 8, left: 8, bottom: 8 }}>
+              <CartesianGrid strokeDasharray="0" stroke={C.line} vertical={false} />
+              <XAxis dataKey="short" tick={{ fontFamily: "Inter", fontSize: 11, fill: C.ink }} axisLine={{ stroke: C.line }} tickLine={false} />
+              <YAxis tick={{ fontFamily: "IBM Plex Mono", fontSize: 11, fill: C.muted }} axisLine={false} tickLine={false} tickFormatter={fmtK} />
+              <Tooltip content={<CustomTooltip money />} cursor={{ fill: "rgba(0,0,0,0.04)" }} />
+              <Legend wrapperStyle={{ fontFamily: "Inter", fontSize: 11.5, paddingTop: 10 }} />
+              <Bar dataKey="cap" name="Capital committed" fill={C.capital} radius={[2, 2, 0, 0]} maxBarSize={38} />
+              <Bar dataKey="wealth" name="Net worth at exit" radius={[2, 2, 0, 0]} maxBarSize={38}>
+                {scenarios.map((row, i) => (<Cell key={i} fill={row.fill} />))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+          <div>
+            <div className="mono" style={{ fontSize: 10.5, color: C.gold, letterSpacing: 1, textTransform: "uppercase", marginBottom: 12 }}>
+              Option A · the buyer at exit
+            </div>
+            <Row label="Home value" value={fmt$(b.mv)} />
+            <Row label="Less selling costs (7%)" value={fmt$(-(b.mv - b.netSale))} valueColor={C.negative} />
+            <Row label="Less mortgage balance" value={fmt$(-b.bal)} valueColor={C.negative} />
+            <Row label="Less tax after §121" value={fmt$(-b.tax)} valueColor={b.tax > 0 ? C.negative : C.muted} />
+            <Row label="Net worth" value={fmt$(b.wealth)} bold valueColor={C.buy} />
+            <div style={{ height: 1, background: C.line, margin: "12px 0" }} />
+            <div className="mono" style={{ fontSize: 10.5, color: C.gold, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10 }}>
+              Option B1 · the rental property at exit
+            </div>
+            <Row label="Net sale proceeds" value={fmt$(rp.netSale)} />
+            <Row label="Less mortgage balance" value={fmt$(-rp.bal)} valueColor={C.negative} />
+            <Row label="Depreciation taken" value={fmt$(rp.dep)} />
+            <Row label="Suspended losses released" value={fmt$(rp.susp)} />
+            <Row label="Tax at sale, net of release" value={fmt$(-rp.taxSale)} valueColor={rp.taxSale > 0 ? C.negative : C.positive} />
+            <Row label="Cash reserve accumulated" value={fmt$(rp.reserve)} valueColor={rp.reserve > 0 ? C.positive : C.muted} />
+            <Row label="Net worth" value={fmt$(rp.wealth)} bold valueColor={C.rp} />
+            <div style={{ height: 1, background: C.line, margin: "12px 0" }} />
+            <Row label="Extra cash beyond the pool" value={fmt$(rp.extra)} valueColor={rp.extra > 0 ? C.negative : C.positive} bold />
+          </div>
+        </div>
+        <Note>
+          {fundable
+            ? <span>At {rentOpt.label}/mo the pool is large enough to run the rental outright: the difference of
+                {" "}{fmt$(rows[0].diff)} in year 1 more than covers the property's {fmt$(rows[0].rDeficit)} deficit,
+                and the surplus builds a cash reserve worth {fmt$(rp.reserve)} by year {year}. All four options
+                therefore commit the same {fmt$(buyS.cap)}, and the grey bars are identical — a clean
+                like-for-like on capital.</span>
+            : <span>At {rentOpt.label}/mo the pool is <b>not</b> large enough to run the rental. The difference
+                supplies {fmt$(rows[0].diff)} in year 1 against a {fmt$(rows[0].rDeficit)} deficit, so Option B1
+                needs {fmt$(rp.extra)} of additional cash over {year} years and commits {fmt$(rp.cap)} against
+                the {fmt$(buyS.cap)} of the others. Judge it on IRR, not on terminal dollars.</span>}
+          {" "}Note that Option A's net worth does not depend on the rent setting at all — the house performs
+          the same either way. What rent changes is the <i>opportunity cost</i> of buying, which is why the
+          grey capital bar moves with the rent toggle.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 2 ===================== */}
+      <Exhibit number="2" title="Net worth over the hold"
+        subtitle="Recomputed for every year, including the cost of selling in that year">
+        <ResponsiveContainer width="100%" height={360}>
+          <LineChart data={traj} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke={C.line} vertical={false} />
+            <XAxis dataKey="year" tick={{ fontFamily: "IBM Plex Mono", fontSize: 11.5, fill: C.ink }} axisLine={{ stroke: C.line }} tickLine={false} tickFormatter={(v) => `Yr ${v}`} />
+            <YAxis tick={{ fontFamily: "IBM Plex Mono", fontSize: 11, fill: C.muted }} axisLine={false} tickLine={false} tickFormatter={fmtK} />
+            <Tooltip content={<CustomTooltip money />} />
+            <Legend wrapperStyle={{ fontFamily: "Inter", fontSize: 12, paddingTop: 12 }} />
+            <Line type="monotone" dataKey="cap" name="Capital committed" stroke={C.muted} strokeWidth={1.8} strokeDasharray="5 4" dot={false} />
+            <Line type="monotone" dataKey="buy" name="A · Buy the home" stroke={C.buy} strokeWidth={3} dot={false} />
+            <Line type="monotone" dataKey="rp" name="B1 · Rent + rental property" stroke={C.rp} strokeWidth={3} dot={false} />
+            <Line type="monotone" dataKey="sp" name="B2 · Rent + S&P 500" stroke={C.sp} strokeWidth={3} dot={false} />
+            <Line type="monotone" dataKey="qqq" name="B3 · Rent + QQQ" stroke={C.qqq} strokeWidth={2.2} dot={false} />
+          </LineChart>
+        </ResponsiveContainer>
+        <Note>
+          Both property options begin below the capital line: selling in year 1 costs 7% of a $400,000 house
+          against a single year of principal and appreciation. Buying is close to indefensible on a short
+          horizon at any rent level, and the shorter the expected stay, the less any appreciation assumption
+          can rescue it.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 3 ===================== */}
+      <Exhibit number="3" title="Where the difference comes from"
+        subtitle={`Cost of owning the $400,000 house against the cost of renting at ${rentOpt.label}/mo`}>
+        <ResponsiveContainer width="100%" height={370}>
+          <ComposedChart data={rows.slice(0, Math.max(year, 10))} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke={C.line} vertical={false} />
+            <XAxis dataKey="year" tick={{ fontFamily: "IBM Plex Mono", fontSize: 11.5, fill: C.ink }} axisLine={{ stroke: C.line }} tickLine={false} tickFormatter={(v) => `Yr ${v}`} />
+            <YAxis tick={{ fontFamily: "IBM Plex Mono", fontSize: 11, fill: C.muted }} axisLine={false} tickLine={false} tickFormatter={fmtK} />
+            <Tooltip content={<CustomTooltip money />} />
+            <Legend wrapperStyle={{ fontFamily: "Inter", fontSize: 11.5, paddingTop: 12 }} />
+            <ReferenceLine y={0} stroke={C.ink} />
+            <Bar dataKey="pi" name="Own · Mortgage P&I" stackId="own" fill={C.navy} maxBarSize={26} />
+            <Bar dataKey="tax" name="Own · Property tax" stackId="own" fill="#704F1F" maxBarSize={26} />
+            <Bar dataKey="ins" name="Own · Homeowners insurance" stackId="own" fill="#8C6A2E" maxBarSize={26} />
+            <Bar dataKey="maint" name="Own · Maintenance / capex" stackId="own" fill="#C7A76B" maxBarSize={26} />
+            <Bar dataKey="hoa" name="Own · HOA dues" stackId="own" fill="#D9CBB4" radius={[1, 1, 0, 0]} maxBarSize={26} />
+            <Bar dataKey="rentBase" name="Rent · Base rent" stackId="rent" fill={C.sp} maxBarSize={26} />
+            <Bar dataKey="rentIns" name="Rent · Contents insurance" stackId="rent" fill="#9CCFB4" radius={[1, 1, 0, 0]} maxBarSize={26} />
+            <Line type="monotone" dataKey="diff" name="Difference invested" stroke={C.negative} strokeWidth={2.5} strokeDasharray="4 3" dot={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+        <Note>
+          Owning costs {fmt$(rows[0].ownCost)} in year 1 — {fmt$(rows[0].pi)} of mortgage P&amp;I,
+          {" "}{fmt$(rows[0].tax)} of property tax, {fmt$(rows[0].ins)} of homeowners insurance,
+          {" "}{fmt$(rows[0].maint)} of maintenance and {fmt$(rows[0].hoa)} of HOA dues — against
+          {" "}{fmt$(rows[0].rentCost)} to rent, which is {fmt$(rows[0].rentBase)} in rent plus
+          {" "}{fmt$(rows[0].rentIns)} in contents insurance. That leaves {fmt$(rows[0].diff)} to invest on top
+          of the initial $90,000. The two stacks are drawn side by side each year so the five ownership lines
+          and the two renting lines can be read against each other directly. The owner's largest line — the
+          {" "}{fmt$(PI_ANNUAL)} mortgage payment — never rises, while rent compounds at 3%/yr.
+          {crossover
+            ? ` The dashed line crosses zero in year ${crossover}: past that point owning is cheaper than renting, there is no difference left to invest, and the renting options stop gaining ground.`
+            : ` At ${rentOpt.label}/mo rent the difference never closes within 30 years, so the renting options keep receiving contributions for the whole hold.`}
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 4 · TOTALS ===================== */}
+      <Exhibit number="4" title="Total cost of buying against total cost of renting"
+        subtitle={`Every line item summed across the full ${year}-year hold, with annual and monthly equivalents`}>
+        <div className="cost-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 26, alignItems: "start" }}>
+          {/* ---- owning ---- */}
+          <div>
+            <div className="mono" style={{ fontSize: 10.5, color: C.buy, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, fontWeight: 700 }}>
+              Option A · cost of buying the $400,000 home
+            </div>
+            <table className="ct">
+              <colgroup>
+                <col style={{ width: "36%" }} /><col style={{ width: "16%" }} />
+                <col style={{ width: "20%" }} /><col style={{ width: "14%" }} />
+                <col style={{ width: "14%" }} />
+              </colgroup>
+              <thead>
+                <tr><th>Line item</th><th>Year 1</th><th>{year}-Yr Total</th><th>Avg / Yr</th><th>Avg / Mo</th></tr>
+              </thead>
+              <tbody className="mono">
+                <CostRow label="Mortgage P&amp;I" y1={totals.y1.pi} total={totals.own.pi} years={year} />
+                <CostRow label="Property tax" y1={totals.y1.tax} total={totals.own.tax} years={year} />
+                <CostRow label="Homeowners insurance" y1={totals.y1.ins} total={totals.own.ins} years={year} />
+                <CostRow label="Maintenance / capex" y1={totals.y1.maint} total={totals.own.maint} years={year} />
+                <CostRow label="HOA dues" y1={totals.y1.hoa} total={totals.own.hoa} years={year} />
+                <CostRow label="Total carrying cost" y1={totals.y1.carry} total={totals.own.carry} years={year} bold color={C.buy} />
+                <CostRow label="Less principal repaid (builds equity)" y1={-totals.y1.principal} total={-totals.own.principal} years={year} color={C.positive} />
+                <CostRow label="Net carrying cost" y1={totals.y1.netCarry} total={totals.own.netCarry} years={year} bold />
+                <CostRow label="Closing costs" total={totals.own.closing} years={year} oneTime note="one-time, at purchase" />
+                <CostRow label="Selling costs (7%)" total={totals.own.selling} years={year} oneTime note="one-time, at exit" />
+                <CostRow label="Total cost of buying" total={totals.own.grandNet} years={year} bold color={C.buy} big />
+              </tbody>
+            </table>
+          </div>
+
+          {/* ---- renting ---- */}
+          <div>
+            <div className="mono" style={{ fontSize: 10.5, color: C.sp, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, fontWeight: 700 }}>
+              Option B · cost of renting at {rentOpt.label}/mo
+            </div>
+            <table className="ct">
+              <colgroup>
+                <col style={{ width: "36%" }} /><col style={{ width: "16%" }} />
+                <col style={{ width: "20%" }} /><col style={{ width: "14%" }} />
+                <col style={{ width: "14%" }} />
+              </colgroup>
+              <thead>
+                <tr><th>Line item</th><th>Year 1</th><th>{year}-Yr Total</th><th>Avg / Yr</th><th>Avg / Mo</th></tr>
+              </thead>
+              <tbody className="mono">
+                <CostRow label="Base rent" y1={totals.y1.rentBase} total={totals.rent.base} years={year} />
+                <CostRow label="Contents insurance" y1={totals.y1.rentIns} total={totals.rent.ins} years={year} />
+                <CostRow label="Maintenance / capex" total={0} years={year} note="landlord's cost" />
+                <CostRow label="Property tax" total={0} years={year} note="landlord's cost" />
+                <CostRow label="HOA dues" total={0} years={year} note="landlord's cost" />
+                <CostRow label="Transaction costs" total={0} years={year} note="none" />
+                <CostRow label="Total cost of renting" y1={totals.y1.rentTotal} total={totals.rent.total} years={year} bold color={C.sp} big />
+              </tbody>
+            </table>
+
+            <div style={{ marginTop: 18, padding: "14px 16px", background: "#F2F6F3", border: `1px solid ${C.line}` }}>
+              <div className="mono" style={{ fontSize: 10.5, color: C.gold, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, fontWeight: 700 }}>
+                Reconciliation — what Option B actually invests
+              </div>
+              <Row label="Total carrying cost of owning" value={fmt$(totals.own.carry)} />
+              <Row label="Less total cost of renting" value={fmt$(-totals.rent.total)} valueColor={C.negative} />
+              <Row label="Difference, invested over the hold" value={fmt$(totals.own.carry - totals.rent.total)} bold valueColor={C.sp} />
+              <div style={{ height: 1, background: C.line, margin: "10px 0" }} />
+              <Row label="Plus initial capital at t = 0" value={fmt$(CAP0)} />
+              <Row label="Total pool deployed" value={fmt$(buyS.cap)} bold valueColor={C.ink} />
+            </div>
+          </div>
+        </div>
+
+        {/* ---- rental property totals ---- */}
+        <div style={{ marginTop: 26, paddingTop: 20, borderTop: `1px solid ${C.line}` }}>
+          <div className="mono" style={{ fontSize: 10.5, color: C.rp, letterSpacing: 1, textTransform: "uppercase", marginBottom: 10, fontWeight: 700 }}>
+            Option B1 · cost of operating the $400,000 rental property
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table className="ct">
+              <colgroup>
+                <col style={{ width: "36%" }} /><col style={{ width: "16%" }} />
+                <col style={{ width: "20%" }} /><col style={{ width: "14%" }} />
+                <col style={{ width: "14%" }} />
+              </colgroup>
+              <thead>
+                <tr><th>Line item</th><th>Year 1</th><th>{year}-Yr Total</th><th>Avg / Yr</th><th>Avg / Mo</th></tr>
+              </thead>
+              <tbody className="mono">
+                <CostRow label="Gross rent collected" y1={totals.y1.rpGross} total={-totals.rp.gross} years={year} color={C.positive} />
+                <CostRow label="Vacancy (5%)" y1={totals.y1.rpVac} total={totals.rp.vac} years={year} />
+                <CostRow label="Property management (8%)" y1={totals.y1.rpMgmt} total={totals.rp.mgmt} years={year} />
+                <CostRow label="Leasing / turnover" y1={totals.y1.rpLease} total={totals.rp.lease} years={year} />
+                <CostRow label="Maintenance / capex" y1={totals.y1.rpMaint} total={totals.rp.maint} years={year} />
+                <CostRow label="HOA dues" y1={totals.y1.rpHoa} total={totals.rp.hoa} years={year} />
+                <CostRow label="Landlord insurance" y1={totals.y1.rpIns} total={totals.rp.ins} years={year} />
+                <CostRow label="Property tax (uncapped)" y1={totals.y1.rpTax} total={totals.rp.tax} years={year} />
+                <CostRow label="Mortgage P&amp;I" y1={totals.y1.rpPI} total={totals.rp.pi} years={year} />
+                <CostRow label="Total costs before rent" y1={totals.y1.rpCosts} total={totals.rp.costs} years={year} bold />
+                <CostRow label="Net cash the rental demands" y1={totals.y1.rpDeficit} total={totals.rp.deficit} years={year} bold color={C.rp} big />
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <Note>
+          <b>Reading the columns:</b> &ldquo;Year 1&rdquo; is the actual amount in the first year, while
+          &ldquo;Avg / Yr&rdquo; and &ldquo;Avg / Mo&rdquo; are the {year}-year total spread evenly across the
+          hold. Those averages sit <i>above</i> the year-1 figures for every line that grows. Rent is the
+          clearest case: it starts at {fmt$(rows[0].rentBase / 12)}/mo and compounds at
+          {" "}{(A.rentG * 100).toFixed(0)}%/yr to {fmt$(rows[Math.min(year, 30) - 1].rentBase / 12)}/mo by
+          year {year}, so the average across the hold is {fmt$(totals.rent.base / year / 12)}/mo — higher than
+          the rent you would sign for today. The two one-time transaction costs show no annual or monthly
+          figure at all, since spreading them across the hold would misrepresent them.
+          {" "}Read the two totals against each other: over {year} years, owning carries
+          {" "}{fmt$(totals.own.carry)} of recurring cost against {fmt$(totals.rent.total)} to rent, and that
+          {" "}{fmt$(totals.own.carry - totals.rent.total)} gap is precisely what Option B invests on top of the
+          initial {fmt$(CAP0)}. Two lines deserve emphasis. <b>Principal repaid</b> —
+          {" "}{fmt$(totals.own.principal)} of the {fmt$(totals.own.pi)} in mortgage payments — is not really a
+          cost at all; it converts cash into equity, which is why the net carrying cost of
+          {" "}{fmt$(totals.own.netCarry)} is the fairer number to hold against rent. Working the other way,
+          <b> transaction costs</b> of {fmt$(totals.own.closing + totals.own.selling)} are pure loss with no
+          offset, and they are the single reason short holds favour renting so heavily. The rental property's
+          own stack shows why it struggles: {fmt$(totals.rp.gross)} of rent collected over {year} years still
+          leaves {fmt$(totals.rp.deficit)} to be funded out of pocket.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 5 ===================== */}
+      <Exhibit number="5" title="Option B1: every cost of running the rental property"
+        subtitle="The rental earns market rent of $2,400/mo for the $400k house, whatever the household pays for its own housing">
+        <ResponsiveContainer width="100%" height={380}>
+          <ComposedChart data={rows.slice(0, Math.max(year, 10))} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke={C.line} vertical={false} />
+            <XAxis dataKey="year" tick={{ fontFamily: "IBM Plex Mono", fontSize: 11.5, fill: C.ink }} axisLine={{ stroke: C.line }} tickLine={false} tickFormatter={(v) => `Yr ${v}`} />
+            <YAxis tick={{ fontFamily: "IBM Plex Mono", fontSize: 11, fill: C.muted }} axisLine={false} tickLine={false} tickFormatter={fmtK} />
+            <Tooltip content={<CustomTooltip money />} />
+            <Legend wrapperStyle={{ fontFamily: "Inter", fontSize: 11, paddingTop: 12 }} />
+            <ReferenceLine y={0} stroke={C.ink} />
+            <Bar dataKey="rGross" name="Gross rent collected" stackId="a" fill="#B7C7D6" radius={[1, 1, 0, 0]} />
+            <Bar dataKey="rVac" name="Vacancy (5%)" stackId="a" fill="#D9CBB4" />
+            <Bar dataKey="rMgmt" name="Management (8%)" stackId="a" fill="#C7A76B" />
+            <Bar dataKey="rLease" name="Leasing / turnover" stackId="a" fill="#B8945A" />
+            <Bar dataKey="rMaint" name="Maintenance / capex" stackId="a" fill="#A8823C" />
+            <Bar dataKey="rHoa" name="HOA dues" stackId="a" fill="#96762F" />
+            <Bar dataKey="rIns" name="Landlord insurance" stackId="a" fill="#8C6A2E" />
+            <Bar dataKey="rTax" name="Property tax (uncapped)" stackId="a" fill="#704F1F" />
+            <Bar dataKey="rPI" name="Mortgage P&I" stackId="a" fill={C.negative} />
+            <Line type="monotone" dataKey="rDeficit" name="Cash the rental demands" stroke={C.rp} strokeWidth={3} dot={false} />
+            <Line type="monotone" dataKey="diff" name="Difference available" stroke={C.sp} strokeWidth={2} strokeDasharray="4 3" dot={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+        <Note>
+          The rental carries every cost the owned home carries, plus three the homeowner never pays: vacancy,
+          management, and re-leasing. It also loses the homestead assessment cap, so its property tax tracks
+          full market value rather than CPI. In year 1 it collects {fmt$(rows[0].rGross)} and still needs
+          {" "}{fmt$(rows[0].rDeficit)} of cash. Whether the pool can cover that is entirely a function of the
+          rent toggle — which is the point of Exhibit 6.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 5 ===================== */}
+      <Exhibit number="6" title="Rent level is the dominant input"
+        subtitle={`Every outcome at a ${year}-year hold and ${(appn * 100).toFixed(0)}% appreciation, as the rent you would pay changes`}>
+        <ResponsiveContainer width="100%" height={330}>
+          <BarChart data={byRent} margin={{ top: 8, right: 8, left: 8, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="0" stroke={C.line} vertical={false} />
+            <XAxis dataKey="label" tick={{ fontFamily: "Inter", fontSize: 12, fill: C.ink }} axisLine={{ stroke: C.line }} tickLine={false} />
+            <YAxis tick={{ fontFamily: "IBM Plex Mono", fontSize: 11, fill: C.muted }} axisLine={false} tickLine={false} tickFormatter={fmtK} />
+            <Tooltip content={<CustomTooltip money />} cursor={{ fill: "rgba(0,0,0,0.04)" }} />
+            <Legend wrapperStyle={{ fontFamily: "Inter", fontSize: 11.5, paddingTop: 10 }} />
+            <Bar dataKey="buy" name="A · Buy" fill={C.buy} radius={[2, 2, 0, 0]} maxBarSize={40} />
+            <Bar dataKey="rp" name="B1 · Rental property" fill={C.rp} radius={[2, 2, 0, 0]} maxBarSize={40} />
+            <Bar dataKey="sp" name="B2 · S&P 500" fill={C.sp} radius={[2, 2, 0, 0]} maxBarSize={40} />
+            <Bar dataKey="qqq" name="B3 · QQQ" fill={C.qqq} radius={[2, 2, 0, 0]} maxBarSize={40} />
+          </BarChart>
+        </ResponsiveContainer>
+        <div style={{ overflowX: "auto", marginTop: 14 }}>
+          <table className="rt">
+            <thead>
+              <tr>
+                <th>Rent you would pay</th>
+                <th>Capital Committed</th>
+                <th>A · Buy</th>
+                <th>B1 · Rental</th>
+                <th>B2 · S&amp;P 500</th>
+                <th>B3 · QQQ</th>
+                <th>Extra cash B1 needs</th>
+              </tr>
+            </thead>
+            <tbody className="mono">
+              {byRent.map((r, i) => (
+                <tr key={i} style={{ background: RENT_OPTIONS[i].k === rent0 ? "#F2F6F3" : undefined }}>
+                  <td style={{ fontFamily: "Inter", fontWeight: 600 }}>
+                    {r.label}/mo <span style={{ color: C.muted, fontWeight: 400 }}>· {RENT_OPTIONS[i].desc}</span>
+                  </td>
+                  <td>{fmt$(r.cap)}</td>
+                  <td style={{ color: C.buy }}>{fmt$(r.buy)}</td>
+                  <td style={{ color: C.rp }}>{fmt$(r.rp)}</td>
+                  <td style={{ color: C.sp }}>{fmt$(r.sp)}</td>
+                  <td style={{ color: C.qqq }}>{fmt$(r.qqq)}</td>
+                  <td style={{ color: r.extra > 0 ? C.negative : C.positive, fontWeight: 600 }}>
+                    {r.extra > 0.5 ? fmt$(r.extra) : "none"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Note>
+          Option A's column is flat — the house does not care what you would have paid in rent. Everything in
+          Option B scales with it, because cheaper rent means a bigger pool. That is also why the rental
+          property only becomes self-funding at the lower tiers. <b>The honest reading of this table:</b> the
+          bottom row is the true like-for-like comparison, and the rows above it buy their advantage partly
+          with compounding and partly with a smaller home. Only you can judge whether a
+          {" "}{RENT_OPTIONS[0].desc} is an acceptable substitute for a $400,000 house.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 6 ===================== */}
+      <Exhibit number="7" title="All four outcomes, side by side"
+        subtitle={`${year}-year hold · rent ${rentOpt.label}/mo · ${(appn * 100).toFixed(0)}% appreciation · ${capped ? "homestead cap on the owned home" : "uncapped assessments"}`}>
+        <div style={{ overflowX: "auto" }}>
+          <table className="rt">
+            <thead>
+              <tr>
+                <th>Scenario</th><th>Capital Committed</th><th>Net Worth at Exit</th><th>Net Gain</th>
+                <th>Multiple</th><th>IRR</th><th>vs. Buying</th><th>Rank</th>
+              </tr>
+            </thead>
+            <tbody className="mono">
+              {scenarios.map((row) => {
+                const delta = row.wealth - buyS.wealth;
+                return (
+                  <tr key={row.key}>
+                    <td style={{ fontFamily: "Inter", fontWeight: 600 }}>
+                      <span style={{ display: "inline-block", width: 8, height: 8, background: row.fill, marginRight: 8, borderRadius: 1 }} />
+                      {row.name}
+                    </td>
+                    <td>{fmt$(row.cap)}</td>
+                    <td>{fmt$(row.wealth)}</td>
+                    <td style={{ color: row.ret >= 0 ? C.positive : C.negative, fontWeight: 600 }}>{fmt$(row.ret)}</td>
+                    <td>{fmtX(row.wealth / row.cap)}</td>
+                    <td style={{ color: row.irr >= 0 ? C.positive : C.negative, fontWeight: 600 }}>{fmtPct(row.irr)}</td>
+                    <td style={{ color: delta === 0 ? C.muted : delta > 0 ? C.positive : C.negative, fontWeight: 600 }}>
+                      {delta === 0 ? "—" : (delta > 0 ? "+" : "") + fmt$(delta)}
+                    </td>
+                    <td style={{ fontFamily: "Inter", fontWeight: 700, color: rankOf(row.key) === 1 ? C.positive : C.muted }}>
+                      {rankOf(row.key)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <Note>
+          On these settings <b>{best.name}</b> finishes first at {fmt$(best.wealth)}.
+          {fundable
+            ? " All four commit identical capital here, so the ranking can be read directly off terminal dollars."
+            : ` Option B1 commits ${fmt$(rp.cap - buyS.cap)} more than the others, so compare it on IRR rather than on dollars.`}
+          {crossover
+            ? ` Where Option A's multiple looks high, it is because owning becomes cheaper than renting after year ${crossover}, which pulls its net capital committed back down.`
+            : ""}
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 7 ===================== */}
+      <Exhibit number="8" title="The break-even appreciation rate"
+        subtitle={`Where the curves cross, buying and the renting options produce the same net worth at year ${year}`}>
+        <ResponsiveContainer width="100%" height={330}>
+          <LineChart data={sens} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke={C.line} vertical={false} />
+            <XAxis dataKey="g" tick={{ fontFamily: "IBM Plex Mono", fontSize: 11.5, fill: C.ink }} axisLine={{ stroke: C.line }} tickLine={false} tickFormatter={(v) => `${v}%`} />
+            <YAxis tick={{ fontFamily: "IBM Plex Mono", fontSize: 11, fill: C.muted }} axisLine={false} tickLine={false} tickFormatter={fmtK} />
+            <Tooltip content={<CustomTooltip money />} />
+            <Legend wrapperStyle={{ fontFamily: "Inter", fontSize: 12, paddingTop: 12 }} />
+            <ReferenceLine x={+(appn * 100).toFixed(1)} stroke={C.muted} strokeDasharray="3 3"
+              label={{ value: "current setting", position: "insideTopLeft", fill: C.muted, fontSize: 10.5, fontFamily: "Inter" }} />
+            <Line type="monotone" dataKey="buy" name="A · Buy the home" stroke={C.buy} strokeWidth={3} dot={false} />
+            <Line type="monotone" dataKey="rp" name="B1 · Rent + rental property" stroke={C.rp} strokeWidth={3} dot={false} />
+            <Line type="monotone" dataKey="sp" name="B2 · Rent + S&P 500" stroke={C.sp} strokeWidth={3} dot={false} />
+          </LineChart>
+        </ResponsiveContainer>
+        <Note>
+          At a {year}-year hold and {rentOpt.label}/mo rent, buying needs
+          {beSp ? <b> {(beSp * 100).toFixed(2)}%/yr</b> : <b> more than 40%/yr</b>} of appreciation to match
+          the S&amp;P at {(spRate * 100).toFixed(1)}%, and
+          {beQqq ? ` ${(beQqq * 100).toFixed(2)}%/yr` : " more than 40%/yr"} to match QQQ at
+          {" "}{(qqqRate * 100).toFixed(1)}%. Atlanta-metro prices have compounded near 4–5%/yr over long
+          periods but were running −2% to −5% year-over-year as of mid-2026. Both property lines are steeper
+          than the index line because appreciation is levered roughly 4:1 at entry — the rental steepest of
+          all, since it has no §121 shelter to lose.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 8 ===================== */}
+      <Exhibit number="9" title="What the dollars do not capture"
+        subtitle="Option A against the three Option B vehicles">
+        <div style={{ overflowX: "auto" }}>
+          <table className="qt">
+            <thead>
+              <tr>
+                <th></th>
+                <th style={{ color: C.buy }}>A · Buy the Home</th>
+                <th style={{ color: C.rp }}>B1 · Rental Property</th>
+                <th style={{ color: C.sp }}>B2 / B3 · S&amp;P or QQQ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {QUALITATIVE.map((r, i) => (
+                <tr key={i}>
+                  <td>{r.dim}</td><td>{r.buy}</td><td>{r.rp}</td><td>{r.idx}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Note>
+          The first two rows are the ones this model cannot price for you. Every dollar of Option B's advantage
+          at the lower rent tiers is partly a return on capital and partly the result of consuming less
+          housing — and no spreadsheet can tell you what a smaller home is worth to your household. Option B1
+          carries a second unpriced risk: it makes you a tenant and a landlord at once, exposed to rising rent
+          on one property and vacancy on another. Against that, it is the only option that rewards skill.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== EXHIBIT 9 ===================== */}
+      <Exhibit number="10" title={`Year-by-year detail, years 1–${year}`} subtitle="Supporting data for Exhibits 2, 3, and 5">
+        <div style={{ overflowX: "auto" }}>
+          <table className="rt">
+            <thead>
+              <tr>
+                <th>Year</th><th>Home Value</th><th>Cost to Own</th><th>Cost to Rent</th><th>Difference</th>
+                <th>Rental Collected</th><th>Rental Costs</th><th>Rental Deficit</th><th>Net to Reserve</th>
+                <th>A · Buy</th><th>B1 · Rental</th><th>B2 · S&amp;P</th>
+              </tr>
+            </thead>
+            <tbody className="mono">
+              {rows.slice(0, year).map((r, idx) => {
+                const t = traj[idx + 1];
+                return (
+                  <tr key={r.year}>
+                    <td style={{ fontFamily: "Inter", fontWeight: 600 }}>{r.year}</td>
+                    <td>{fmt$(r.mv)}</td>
+                    <td style={{ fontWeight: 600 }}>{fmt$(r.ownCost)}</td>
+                    <td>{fmt$(r.rentCost)}</td>
+                    <td style={{ color: r.diff >= 0 ? C.ink : C.positive, fontWeight: 600 }}>{fmt$(r.diff)}</td>
+                    <td>{fmt$(r.rGross + r.rVac)}</td>
+                    <td>{fmt$(r.rMgmt + r.rTax + r.rIns + r.rMaint + r.rHoa + r.rLease + r.rPI)}</td>
+                    <td style={{ color: C.negative, fontWeight: 600 }}>{fmt$(r.rDeficit)}</td>
+                    <td style={{ color: r.netToReserve >= 0 ? C.positive : C.negative }}>{fmt$(r.netToReserve)}</td>
+                    <td style={{ color: C.buy }}>{fmt$(t.buy)}</td>
+                    <td style={{ color: C.rp }}>{fmt$(t.rp)}</td>
+                    <td style={{ color: C.sp }}>{fmt$(t.sp)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <Note>
+          &ldquo;Net to reserve&rdquo; is the difference minus the rental's deficit. Positive amounts build
+          Option B1's cash reserve at an after-tax {(RESERVE_NET * 100).toFixed(2)}%; negative amounts are
+          topped up from income and counted as extra capital committed.
+        </Note>
+      </Exhibit>
+
+      {/* ===================== ASSUMPTIONS ===================== */}
+      <div style={{ maxWidth: 1180, margin: "0 auto", padding: "32px 28px 40px" }}>
+        <div className="card" style={{ padding: "28px 26px" }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 18 }}>
+            <span className="mono" style={{ fontSize: 11, color: C.gold, fontWeight: 600 }}>APPENDIX</span>
+            <h3 className="serif" style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>Assumptions &amp; sources</h3>
+          </div>
+          <div className="grid-4" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 24 }}>
+            <AssumptionGroup title="Shared — purchase & financing" items={[
+              ["Price (home and rental)", "$400,000"],
+              ["Down payment", "20% ($80,000)"],
+              ["Buy-side closing", "2.5% ($10,000)"],
+              ["Capital at t = 0", "$90,000"],
+              ["Loan", "$320,000, 6.8%, 30-yr fixed"],
+              ["Annual P&I", "$25,034, fixed"],
+              ["Sell-side costs", "7% of sale price"],
+              ["Appreciation", "Toggle: 2%–6%/yr"],
+            ]} />
+            <AssumptionGroup title="A · Cost of owning the home" items={[
+              ["Property tax", "0.95% effective (GA avg.)"],
+              ["Taxable value growth", "CPI 2.5% if homestead cap"],
+              ["Homeowners insurance", "$1,800/yr, +3%/yr"],
+              ["Maintenance / capex", "1.5% of value/yr"],
+              ["HOA dues", "$600/yr, +3%/yr"],
+              ["PMI", "None — 20% down"],
+              ["Interest deduction", "Not modeled"],
+              ["Tax at sale", "§121: $500k excluded (MFJ)"],
+            ]} />
+            <AssumptionGroup title="B · The housing you rent" items={[
+              ["Rent", "Toggle: $1,600–$2,400/mo"],
+              ["Rent growth", "3%/yr"],
+              ["Contents insurance", "$250/yr, +3%/yr"],
+              ["Maintenance, tax, HOA", "None — landlord's cost"],
+              ["Transaction costs", "None"],
+              ["Pool invested", "$90,000 + annual difference"],
+              ["Contribution timing", "End of year"],
+            ]} />
+            <AssumptionGroup title="B1 · Rental property operations" items={[
+              ["Market rent earned", "$2,400/mo, +3%/yr"],
+              ["Vacancy", "5% of gross"],
+              ["Property management", "8% of collected rent"],
+              ["Leasing / turnover", "$600/yr, +3%/yr"],
+              ["Maintenance / capex", "1.5% of value/yr"],
+              ["Landlord insurance", "$2,100/yr, +3%/yr"],
+              ["HOA dues", "$600/yr, +3%/yr"],
+              ["Property tax", "0.95% of full market value"],
+            ]} />
+          </div>
+          <div className="grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, marginTop: 22 }}>
+            <AssumptionGroup title="B1 · Rental tax & reserve treatment" items={[
+              ["Depreciation", "27.5-yr SL on 80% of $410,000"],
+              ["Annual depreciation", "$11,927"],
+              ["Passive losses", "Suspended, released at sale"],
+              ["Ordinary rate", "29% (24% federal + ~5% GA)"],
+              ["Depreciation recapture", "25%"],
+              ["Capital gains", "20% LTCG"],
+              ["§121 exclusion", "Not available"],
+              ["Surplus cash reserve", "4% gross, 2.84% after tax"],
+            ]} />
+            <AssumptionGroup title="B2 / B3 · Public equities" items={[
+              ["S&P 500 (trailing 10-yr)", "14.2%/yr"],
+              ["S&P 500 (long-run avg.)", "10.3%/yr"],
+              ["QQQ (trailing 10-yr)", "21.0%/yr — atypical"],
+              ["QQQ (conservative fwd.)", "12.0%/yr"],
+              ["Tax at liquidation", "20% LTCG on gains"],
+              ["Dividends", "Inside total return, taxed at sale"],
+              ["Rebalancing", "None — buy and hold"],
+              ["Fees", "Negligible (index ETF)"],
+            ]} />
+          </div>
+          <div style={{ height: 1, background: C.line, margin: "22px 0 14px" }} />
+          <p style={{ fontSize: 12, color: C.ink, lineHeight: 1.65, margin: "0 0 12px" }}>
+            <b>The rent tiers.</b> Atlanta rent estimates vary widely by source and by what is being counted.
+            As of mid-2026 the metro's average apartment rent sits near $1,780–$1,800, with roughly $1,600 for
+            a one-bedroom, about $1,875 for a two-bedroom and $2,190 for a three-bedroom, while single-family
+            rental houses run closer to $2,300–$2,400. The four tiers here span that range. The
+            {" "}<b>$2,400 tier is the like-for-like comparison</b> — the market rent for the same $400,000
+            house — and it is the only setting at which Options A and B deliver comparable housing. The lower
+            tiers deliberately model the common real-world choice to rent something smaller and invest the
+            savings, which is a genuine strategy but not a like-for-like one.
+          </p>
+          <p style={{ fontSize: 12, color: C.ink, lineHeight: 1.65, margin: "0 0 12px" }}>
+            <b>Why the owned home and the rental property are taxed differently.</b> Georgia's HB 581,
+            approved by voters in November 2024 and effective January 2025, caps annual growth in a
+            homestead's taxable value at CPI. Local jurisdictions could opt out, and most metro Atlanta
+            counties and school districts did — Fulton, Gwinnett, Cobb and DeKalb among them. The HOME Act
+            (Senate Bill 33), signed May 11, 2026, makes the cap mandatory statewide from the 2027 tax year
+            and removes the opt-out; taxable value resets to market on sale. The cap covers owner-occupied
+            homesteads only, so the rental property in Option B1 gets no protection. Federally, IRC §121
+            excludes $500,000 of gain (MFJ) on a primary residence and nothing on an investment property,
+            which instead faces 25% depreciation recapture plus 20% LTCG. Those two asymmetries are the main
+            reason Option A and Option B1 diverge despite being the same house at the same price.
+          </p>
+          <p style={{ fontSize: 12, color: C.ink, lineHeight: 1.65, margin: "0 0 12px" }}>
+            <b>Known simplifications.</b> The mortgage interest and property tax deductions are not modeled,
+            which understates Option A modestly for itemizers. A 1031 exchange, which could defer Option B1's
+            exit tax indefinitely, is not modeled, which understates B1. Option B assumes the difference is
+            invested with full discipline every year, including through drawdowns — historically the most
+            commonly broken assumption in this comparison. Returns and appreciation are smooth constant
+            rates; real sequences are volatile, and sequence-of-returns risk falls hardest on the
+            contribution-funded options.
+          </p>
+          <p style={{ fontSize: 11.5, color: C.muted, lineHeight: 1.6, margin: 0 }}>
+            Sources: Zillow Home Value Index, Redfin, Atlanta REALTORS® Association / FMLS and Freddie Mac
+            PMMS (Atlanta home prices and mortgage rates, as of August 2026); RentCafe / Yardi Matrix,
+            Point2Homes, Zumper, HUD Fair Market Rents and Rental Beast (Atlanta rent levels by unit type,
+            2026); Invesco, Slickcharts and stockanalysis.com (S&amp;P 500 and QQQ trailing returns); Georgia
+            HB 581, HB 92 and SB 33 (the HOME Act) for homestead assessment treatment; IRC §§121, 168, 469
+            and 1250 for the gain exclusion, depreciation, passive-loss and recapture treatment. Model is
+            illustrative and does not constitute investment, tax, or legal advice. Rent, appreciation and
+            maintenance are the three most consequential inputs and all vary materially by submarket. Past
+            index performance, particularly QQQ's trailing decade, is not representative of expected future
+            returns.
+          </p>
+        </div>
+      </div>
+
+      <div style={{ borderTop: `1px solid ${C.line}`, padding: "18px 28px", textAlign: "center" }}>
+        <span className="mono" style={{ fontSize: 10.5, color: C.muted, letterSpacing: 0.5 }}>
+          PREPARED FOR ILLUSTRATIVE PURPOSES · NOT INVESTMENT ADVICE
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   SUBCOMPONENTS
+   ============================================================ */
+function Row({ label, value, valueColor, bold }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 6 }}>
+      <span style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.35 }}>{label}</span>
+      <span className="mono" style={{ fontSize: bold ? 16 : 13.5, fontWeight: bold ? 700 : 500, color: valueColor || C.ink, whiteSpace: "nowrap" }}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function CostRow({ label, y1, total, years, bold, color, big, note, oneTime }) {
+  const zero = Math.abs(total) < 0.5;
+  const dash = <span style={{ color: "#C9CDD1" }}>—</span>;
+  return (
+    <tr style={bold ? { background: "#FAFAF7" } : undefined}>
+      <td style={{ fontFamily: "Inter", fontWeight: bold ? 700 : 400, color: color || C.ink }}>
+        {label}
+        {note ? <span style={{ color: C.muted, fontWeight: 400 }}> · {note}</span> : null}
+      </td>
+      <td style={{ color: C.muted }}>{zero || oneTime || y1 === undefined ? dash : fmt$(y1)}</td>
+      <td style={{ fontWeight: bold ? 700 : 500, fontSize: big ? 13.5 : undefined, color: color || C.ink }}>
+        {zero ? dash : fmt$(total)}
+      </td>
+      <td style={{ color: C.muted }}>{zero || oneTime ? dash : fmt$(total / years)}</td>
+      <td style={{ color: C.muted }}>{zero || oneTime ? dash : fmt$(total / years / 12)}</td>
+    </tr>
+  );
+}
+
+function Exhibit({ number, title, subtitle, children }) {
+  return (
+    <div style={{ maxWidth: 1180, margin: "0 auto", padding: "32px 28px 0" }}>
+      <div className="card" style={{ padding: "26px 26px 20px" }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 4 }}>
+          <span className="mono" style={{ fontSize: 11, color: C.gold, fontWeight: 600 }}>EXHIBIT {number}</span>
+        </div>
+        <h3 className="serif" style={{ margin: "0 0 4px", fontSize: 21, fontWeight: 600 }}>{title}</h3>
+        <p style={{ margin: "0 0 18px", fontSize: 13, color: C.muted }}>{subtitle}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Note({ children }) {
+  return (
+    <p style={{ fontSize: 12.5, color: C.muted, lineHeight: 1.6, marginTop: 16, marginBottom: 0, paddingTop: 14, borderTop: `1px solid ${C.line}` }}>
+      {children}
+    </p>
+  );
+}
+
+function AssumptionGroup({ title, items }) {
+  return (
+    <div>
+      <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 10, color: C.ink }}>{title}</div>
+      {items.map(([k, v], i) => (
+        <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "5px 0", borderBottom: `1px solid ${C.line}` }}>
+          <span style={{ fontSize: 12, color: C.muted }}>{k}</span>
+          <span className="mono" style={{ fontSize: 12, textAlign: "right" }}>{v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ============================================================
+   MOUNT
+   ============================================================ */
+ReactDOM.createRoot(document.getElementById("root")).render(<Dashboard />);
+
+</script>
+
+<script>
+/* ------------------------------------------------------------------
+   Dependency loader. Each library is tried on cdnjs first, then unpkg,
+   then jsDelivr. If a source 404s or is blocked, the next one is tried.
+   Anything that fails is reported on the page instead of hanging.
+   ------------------------------------------------------------------ */
+(function () {
+  var list = document.getElementById("bootList");
+  var errBox = document.getElementById("bootErr");
+  var rows = {};
+
+  var DEPS = [
+    { label: "React 18", global: "React", urls: [
+      "https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js",
+      "https://unpkg.com/react@18.3.1/umd/react.production.min.js",
+      "https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"
+    ]},
+    { label: "React DOM 18", global: "ReactDOM", urls: [
+      "https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js",
+      "https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js",
+      "https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"
+    ]},
+    { label: "react-is", global: "ReactIs", optional: true, urls: [
+      "https://cdnjs.cloudflare.com/ajax/libs/react-is/18.3.1/umd/react-is.production.min.js",
+      "https://unpkg.com/react-is@18.3.1/umd/react-is.production.min.js",
+      "https://cdn.jsdelivr.net/npm/react-is@18.3.1/umd/react-is.production.min.js"
+    ]},
+    { label: "prop-types", global: "PropTypes", optional: true, urls: [
+      "https://cdnjs.cloudflare.com/ajax/libs/prop-types/15.8.1/prop-types.min.js",
+      "https://unpkg.com/prop-types@15.8.1/prop-types.min.js",
+      "https://cdn.jsdelivr.net/npm/prop-types@15.8.1/prop-types.min.js"
+    ]},
+    { label: "Recharts 2.12.7", global: "Recharts", urls: [
+      "https://cdnjs.cloudflare.com/ajax/libs/recharts/2.12.7/Recharts.min.js",
+      "https://unpkg.com/recharts@2.12.7/umd/Recharts.min.js",
+      "https://cdn.jsdelivr.net/npm/recharts@2.12.7/umd/Recharts.min.js"
+    ]},
+    { label: "Babel compiler", global: "Babel", urls: [
+      "https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.7/babel.min.js",
+      "https://unpkg.com/@babel/standalone@7.24.7/babel.min.js",
+      "https://cdn.jsdelivr.net/npm/@babel/standalone@7.24.7/babel.min.js"
+    ]}
+  ];
+
+  DEPS.forEach(function (d) {
+    var li = document.createElement("li");
+    li.className = "pending";
+    li.textContent = d.label;
+    list.appendChild(li);
+    rows[d.label] = li;
+  });
+
+  function mark(dep, state, detail) {
+    var li = rows[dep.label];
+    li.className = state;
+    li.textContent = dep.label + (detail ? " \u2014 " + detail : "");
+  }
+
+  function showError(html) {
+    errBox.style.display = "block";
+    errBox.innerHTML = html;
+  }
+
+  function loadFrom(dep, i, done) {
+    if (i >= dep.urls.length) {
+      return done(new Error("every source failed"));
+    }
+    var s = document.createElement("script");
+    s.src = dep.urls[i];
+    s.crossOrigin = "anonymous";
+    s.onload = function () {
+      if (window[dep.global]) {
+        mark(dep, "ok", host(dep.urls[i]));
+        done(null);
+      } else {
+        loadFrom(dep, i + 1, done);
+      }
+    };
+    s.onerror = function () {
+      loadFrom(dep, i + 1, done);
+    };
+    document.head.appendChild(s);
+  }
+
+  function host(url) {
+    return url.split("/")[2];
+  }
+
+  function next(i) {
+    if (i >= DEPS.length) return compile();
+    var dep = DEPS[i];
+    loadFrom(dep, 0, function (err) {
+      if (err && !dep.optional) {
+        mark(dep, "bad", "unavailable");
+        showError(
+          "<b>" + dep.label + " could not be loaded.</b><br />None of these responded:<br />" +
+          dep.urls.map(function (u) { return "<code>" + u + "</code>"; }).join("<br />") +
+          "<br /><br />Most likely a blocked network request \u2014 a corporate proxy, an ad blocker, " +
+          "or a page sandbox that only permits certain CDNs. Open DevTools (F12) \u2192 Network to confirm."
+        );
+        return;
+      }
+      if (err) mark(dep, "pending", "skipped (optional)");
+      next(i + 1);
+    });
+  }
+
+  function compile() {
+    var src = document.getElementById("jsx-source").textContent;
+    try {
+      var out = window.Babel.transform(src, { presets: ["react"] }).code;
+      new Function(out)();
+    } catch (e) {
+      showError(
+        "<b>The dashboard code failed to run.</b><br /><code>" +
+        String(e && e.message ? e.message : e) + "</code>"
+      );
+      throw e;
+    }
+  }
+
+  window.addEventListener("error", function (e) {
+    if (errBox.style.display !== "block" && document.getElementById("boot")) {
+      showError("<b>Unexpected error.</b><br /><code>" + (e.message || "see console") + "</code>");
+    }
+  });
+
+  next(0);
+})();
+</script>
+</body>
+</html>
