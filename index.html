@@ -1292,14 +1292,20 @@ function Dashboard() {
         </div>
       </div>
 
-      <div style={{ borderTop: `1px solid ${C.line}`, padding: "18px 28px", textAlign: "center" }}>
-        <span className="mono" style={{ fontSize: 10.5, color: C.muted, letterSpacing: 0.5 }}>
-          PREPARED FOR ILLUSTRATIVE PURPOSES · NOT INVESTMENT ADVICE
-        </span>
-        <div style={{ marginTop: 8, fontSize: 11, color: C.muted, letterSpacing: 0.2 }}>
-          Dashboard design, development &amp; analysis by Damon Smith
+      <footer style={{ borderTop: `1px solid ${C.line}`, padding: "18px 28px 20px" }}>
+        <div className="mono" style={{
+          maxWidth: 1180, margin: "0 auto", textAlign: "center",
+          display: "flex", flexDirection: "column", alignItems: "center", gap: 8,
+          fontSize: 11, lineHeight: 1.4, color: C.muted, letterSpacing: "0.14em", textTransform: "uppercase",
+        }}>
+          {/* paddingLeft offsets the trailing letter-spacing so each line sits on true center */}
+          <span style={{ paddingLeft: "0.14em" }}>Prepared for illustrative purposes · Not investment advice</span>
+          <span style={{ paddingLeft: "0.14em" }}>
+            Dashboard design, development &amp; analysis by
+            <b style={{ color: C.gold, fontWeight: 600, marginLeft: "0.5em" }}>Damon Smith</b>
+          </span>
         </div>
-      </div>
+      </footer>
     </div>
   );
 }
